@@ -9,7 +9,7 @@ object RetrofitClient {
     // Usually, local development is http://10.0.2.2:5000/
     // I'll use a configurable base URL or the one implied.
     
-    var baseUrl = "http://10.0.2.2:5000/"
+    var baseUrl = "http://10.214.63.198:5000/"
 
     val instance: ApiService by lazy {
         Retrofit.Builder()

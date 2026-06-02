@@ -1,5 +1,7 @@
 package com.bellease.medmapper.ui
 
+import com.bellease.medmapper.R
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -7,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -184,7 +187,11 @@ fun SignUpScreen(
 @Composable
 fun AppLogo() {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("🪐", fontSize = 64.sp)
+        Image(
+            painter = painterResource(id = R.drawable.mm_logo), // Make sure this matches your file name
+            contentDescription = "MedMapper Logo",
+            modifier = Modifier.size(100.dp) // You can adjust the size here
+        )
         Text(
             text = "MedMapper",
             fontSize = 24.sp,
