@@ -82,6 +82,14 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
                 "id" to "TEXT PRIMARY KEY", "email" to "TEXT", "full_name" to "TEXT",
                 "phone_number" to "TEXT", "role" to "TEXT", "last_login_at" to "TEXT", "created_at" to "TEXT",
             ),
+            "AppSettings" to mapOf(
+                "id" to "INTEGER PRIMARY KEY", "use_large_text" to "INTEGER DEFAULT 0",
+                "keep_screen_on" to "INTEGER DEFAULT 0",
+            ),
+            "Session" to mapOf(
+                "id" to "INTEGER PRIMARY KEY", "user_email" to "TEXT", "access_token" to "TEXT",
+                "is_active" to "INTEGER DEFAULT 1",
+            ),
         )
     }
 
@@ -408,6 +416,73 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
     // --- User ---
     fun saveUser(model: User) = insertLocal("User", model.toMap())
     fun getUsers(): List<User> = getActiveRecords("User").map { User.fromMap(it) }
+    fun getUserByEmail(email: String): User? {
+        val db = readableDatabase
+        val cursor = db.rawQuery("SELECT * FROM User WHERE email = ? LIMIT 1", arrayOf(email))
+        var user: User? = null
+        if (cursor.moveToFirst()) {
+            user = User.fromMap(cursorToMap(cursor))
+        }
+        cursor.close()
+        return user
+    }
     fun deleteUser(id: String) = softDelete("User", id)
     fun syncUsers(rawData: String) = syncTableData("User", rawData)
+
+    // --- AppSettings ---
+    fun getSettings(): AppSettings {
+        val db = readableDatabase
+        val cursor = db.rawQuery("SELECT * FROM AppSettings WHERE id = 1", null)
+        val settings = if (cursor.moveToFirst()) {
+            AppSettings.fromMap(cursorToMap(cursor))
+        } else {
+            AppSettings()
+        }
+        cursor.close()
+        return settings
+    }
+
+    fun saveSettings(settings: AppSettings) {
+        val cv = ContentValues()
+        cv.put("id", 1)
+        cv.put("use_large_text", if (settings.useLargeText) 1 else 0)
+        cv.put("keep_screen_on", if (settings.keepScreenOn) 1 else 0)
+        
+        writableDatabase.transaction {
+            insertWithOnConflict("AppSettings", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    // --- Session Management ---
+    fun createSession(email: String, token: String) {
+        val cv = ContentValues()
+        cv.put("id", 1)
+        cv.put("user_email", email)
+        cv.put("access_token", token)
+        cv.put("is_active", 1)
+        
+        writableDatabase.transaction {
+            insertWithOnConflict("Session", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    fun getActiveSession(): Map<String, String>? {
+        val db = readableDatabase
+        val cursor = db.rawQuery("SELECT user_email, access_token FROM Session WHERE id = 1 AND is_active = 1", null)
+        var session: Map<String, String>? = null
+        if (cursor.moveToFirst()) {
+            session = mapOf(
+                "email" to cursor.getString(0),
+                "token" to cursor.getString(1)
+            )
+        }
+        cursor.close()
+        return session
+    }
+
+    fun clearSession() {
+        val cv = ContentValues()
+        cv.put("is_active", 0)
+        writableDatabase.update("Session", cv, "id = 1", null)
+    }
 }
