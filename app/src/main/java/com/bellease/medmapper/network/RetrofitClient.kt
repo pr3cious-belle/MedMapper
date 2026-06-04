@@ -12,10 +12,8 @@ object RetrofitClient {
     // Flask server, so it's immune to DHCP IP changes, Wi-Fi client isolation,
     // and the Windows firewall.
     //
-    // Alternatives (no adb reverse):
-    //   EMULATOR:        "http://10.0.2.2:5000/"
-    //   PHONE over LAN:  "http://<PC-LAN-IP>:5000/"  (e.g. 192.168.1.13 — note DHCP may change it)
-    var baseUrl = "http://localhost:5000/"
+    // UPDATED: Current PC IP is 192.168.1.13
+    var baseUrl = "http://192.168.1.13:5000/"
 
     val instance: ApiService by lazy {
         Retrofit.Builder()
