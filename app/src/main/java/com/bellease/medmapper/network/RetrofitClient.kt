@@ -4,12 +4,18 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 
 object RetrofitClient {
-    private const val BASE_URL = "https://roapatwzyplftsuthbmm.supabase.co/functions/v1/" // Placeholder if actual root is different, based on Supabase URL provided
-    // Wait, the API routes provided are for a Flask app. 
-    // Usually, local development is http://10.0.2.2:5000/
-    // I'll use a configurable base URL or the one implied.
-    
-    var baseUrl = "http://10.214.63.198:5000/"
+    // The provided API is a local Flask app (MidnightAtlas-API).
+    //
+    // PHYSICAL DEVICE (recommended for testing): keep this as localhost and run
+    //   adb reverse tcp:5000 tcp:5000
+    // once per adb session. adb tunnels the phone's localhost:5000 to the PC's
+    // Flask server, so it's immune to DHCP IP changes, Wi-Fi client isolation,
+    // and the Windows firewall.
+    //
+    // Alternatives (no adb reverse):
+    //   EMULATOR:        "http://10.0.2.2:5000/"
+    //   PHONE over LAN:  "http://<PC-LAN-IP>:5000/"  (e.g. 192.168.1.13 — note DHCP may change it)
+    var baseUrl = "http://localhost:5000/"
 
     val instance: ApiService by lazy {
         Retrofit.Builder()
