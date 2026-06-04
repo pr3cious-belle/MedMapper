@@ -93,12 +93,33 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
         )
     }
 
+    init {
+        // Write-Ahead Logging: faster concurrent reads/writes for the local-first store.
+        setWriteAheadLoggingEnabled(true)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.transaction {
             SCHEMA.forEach { (tableName, columns) ->
                 val colsDef = columns.entries.joinToString(", ") { "${it.key} ${it.value}" }
                 // Include implicit local fields for offline-first state tracking
                 db.execSQL("CREATE TABLE IF NOT EXISTS $tableName ($colsDef, $COL_SYNC_STATE INTEGER DEFAULT 0, $COL_IS_DELETED INTEGER DEFAULT 0)")
+            }
+            createRelationshipIndices(db)
+        }
+    }
+
+    /**
+     * Index the columns that express data-model relationships (foreign keys) so that
+     * lookups like "all services for a facility" stay efficient as the cache grows.
+     */
+    private fun createRelationshipIndices(db: SQLiteDatabase) {
+        val relationColumns = listOf("health_facility_id", "owner_id")
+        SCHEMA.forEach { (tableName, columns) ->
+            relationColumns.forEach { col ->
+                if (columns.containsKey(col)) {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_$col ON $tableName($col)")
+                }
             }
         }
     }
@@ -124,6 +145,7 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
                     }
                 }
             }
+            createRelationshipIndices(db)
         }
     }
 
@@ -406,6 +428,60 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
     fun getServices(): List<Service> = getActiveRecords("Service").map { Service.fromMap(it) }
     fun deleteService(id: String) = softDelete("Service", id)
     fun syncServices(rawData: String) = syncTableData("Service", rawData)
+
+    // =========================================================================
+    // RELATIONSHIP QUERIES (driven by the foreign keys in the data models)
+    // =========================================================================
+
+    /** Active rows of [tableName] whose [column] equals [value], not soft-deleted. */
+    private fun queryByColumn(tableName: String, column: String, value: String): List<Map<String, Any?>> {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT * FROM $tableName WHERE $column = ? AND $COL_IS_DELETED = 0", arrayOf(value)
+        )
+        val list = mutableListOf<Map<String, Any?>>()
+        cursor.use { while (it.moveToNext()) list.add(cursorToMap(it)) }
+        return list
+    }
+
+    /** Count of active rows of [tableName] whose [column] equals [value]. */
+    private fun countByColumn(tableName: String, column: String, value: String): Int {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $tableName WHERE $column = ? AND $COL_IS_DELETED = 0", arrayOf(value)
+        )
+        return cursor.use { if (it.moveToFirst()) it.getInt(0) else 0 }
+    }
+
+    fun getServicesForFacility(facilityId: String): List<Service> =
+        queryByColumn("Service", "health_facility_id", facilityId).map { Service.fromMap(it) }
+
+    fun getDoctorsForFacility(facilityId: String): List<Doctor> =
+        queryByColumn("Doctor", "health_facility_id", facilityId).map { Doctor.fromMap(it) }
+
+    fun getReviewsForFacility(facilityId: String): List<Review> =
+        queryByColumn("Review", "health_facility_id", facilityId).map { Review.fromMap(it) }
+
+    fun countServicesForFacility(facilityId: String): Int =
+        countByColumn("Service", "health_facility_id", facilityId)
+
+    fun countDoctorsForFacility(facilityId: String): Int =
+        countByColumn("Doctor", "health_facility_id", facilityId)
+
+    /** Average review rating for a facility, or 0.0 when it has no reviews. */
+    fun averageRatingForFacility(facilityId: String): Double {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT AVG(rating) FROM Review WHERE health_facility_id = ? AND $COL_IS_DELETED = 0",
+            arrayOf(facilityId)
+        )
+        return cursor.use { if (it.moveToFirst() && !it.isNull(0)) it.getDouble(0) else 0.0 }
+    }
+
+    fun isFavorite(facilityId: String, ownerId: String): Boolean {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT 1 FROM Favorite WHERE health_facility_id = ? AND owner_id = ? AND $COL_IS_DELETED = 0 LIMIT 1",
+            arrayOf(facilityId, ownerId)
+        )
+        return cursor.use { it.moveToFirst() }
+    }
 
     // --- SyncLog ---
     fun saveSyncLog(model: SyncLog) = insertLocal("SyncLog", model.toMap())
