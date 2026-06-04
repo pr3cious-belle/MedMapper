@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
                                 SignUpScreen(
                                     viewModel = viewModel,
                                     onNavigateToSignIn = { navController.popBackStack() },
-                                    onSignUpSuccess = { navController.popBackStack() }
+                                    onSignUpSuccess = { /* Automatically navigates to dashboard via LaunchedEffect(user) */ }
                                 )
                             }
                             composable("dashboard") {

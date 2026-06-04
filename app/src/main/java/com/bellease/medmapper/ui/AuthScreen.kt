@@ -28,6 +28,9 @@ fun SignInScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.authError.collectAsState()
 
+    // Clear any error left over from a previous screen when this one appears.
+    LaunchedEffect(Unit) { viewModel.clearAuthError() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -36,9 +39,9 @@ fun SignInScreen(
         verticalArrangement = Arrangement.Center
     ) {
         AppLogo()
-        
+
         Spacer(modifier = Modifier.height(32.dp))
-        
+
         OutlinedTextField(
             value = email,
             onValueChange = { email = it },
@@ -71,7 +74,14 @@ fun SignInScreen(
         Spacer(modifier = Modifier.height(24.dp))
         
         Button(
-            onClick = { viewModel.signIn(email, password, onLoginSuccess) },
+            onClick = {
+                viewModel.signIn(email, password) {
+                    // On success, clear fields for security
+                    email = ""
+                    password = ""
+                    onLoginSuccess()
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
             enabled = !isLoading,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
@@ -106,6 +116,8 @@ fun SignUpScreen(
     var password by remember { mutableStateOf("") }
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.authError.collectAsState()
+
+    LaunchedEffect(Unit) { viewModel.clearAuthError() }
 
     Column(
         modifier = Modifier
@@ -160,7 +172,15 @@ fun SignUpScreen(
         Spacer(modifier = Modifier.height(24.dp))
         
         Button(
-            onClick = { viewModel.signUp(fullName, email, password, onSignUpSuccess) },
+            onClick = {
+                viewModel.signUp(fullName, email, password) {
+                    // Clear the form info so it's fresh for "another account"
+                    fullName = ""
+                    email = ""
+                    password = ""
+                    onSignUpSuccess()
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
             enabled = !isLoading,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
