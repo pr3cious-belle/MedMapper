@@ -20,14 +20,15 @@ android {
     signingConfigs {
         create("release") {
             storeFile = rootProject.file("android/app/release-key.p12")
-            storePassword = "MedMap123"
-            keyPassword = "MedMap123"
+            storePassword = "CyrilJ24"
+            keyPassword = "CyrilJ24"
             keyAlias = "release"
         }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -61,6 +62,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.gson)
+    implementation(libs.google.maps.compose)
+    implementation(libs.play.services.maps)
 
     debugImplementation(libs.androidx.ui.tooling)
 

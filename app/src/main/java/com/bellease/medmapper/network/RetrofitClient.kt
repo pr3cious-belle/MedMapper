@@ -12,8 +12,8 @@ object RetrofitClient {
     // Flask server, so it's immune to DHCP IP changes, Wi-Fi client isolation,
     // and the Windows firewall.
     //
-    // UPDATED: Current PC IP is 192.168.100.46
-    var baseUrl = "http://192.168.100.46:5000/"
+    // PUBLIC PRODUCTION URL (Supabase)
+    var baseUrl = "https://roapatwzyplftsuthbmm.supabase.co/functions/v1/"
 
     val instance: ApiService by lazy {
         Retrofit.Builder()

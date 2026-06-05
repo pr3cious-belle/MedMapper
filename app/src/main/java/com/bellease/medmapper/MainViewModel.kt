@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.*
 
 /**
  * A health facility enriched with the related records inferred from the data-model
@@ -47,6 +48,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _facilities = MutableStateFlow<List<FacilitySummary>>(emptyList())
     val facilities = _facilities.asStateFlow()
 
+    private val _nearbyFacilities = MutableStateFlow<List<FacilitySummary>>(emptyList())
+    val nearbyFacilities = _nearbyFacilities.asStateFlow()
+
+    // Default user location (e.g., Manila) until real GPS is connected
+    private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(Pair(14.5995, 120.9842))
+    val userLocation = _userLocation.asStateFlow()
+
     private val _facilitiesLoading = MutableStateFlow(true)
     val facilitiesLoading = _facilitiesLoading.asStateFlow()
 
@@ -67,12 +75,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _facilitiesLoading.value = true
             val summaries = withContext(Dispatchers.IO) {
-                if (db.getHealthFacilities().isEmpty()) seedMockData()
+                // Mock data seeding removed for release.
                 buildSummaries()
             }
             _facilities.value = summaries
+            applyNearbyFilter()
             _facilitiesLoading.value = false
         }
+    }
+
+    private fun applyNearbyFilter() {
+        val location = _userLocation.value
+        val all = _facilities.value
+        if (location == null) {
+            _nearbyFacilities.value = all
+        } else {
+            // Filter: within 50km
+            _nearbyFacilities.value = all.filter {
+                val dist = calculateDistance(
+                    location.first, location.second,
+                    it.facility.latitude ?: 0.0, it.facility.longitude ?: 0.0
+                )
+                dist <= 50.0
+            }
+        }
+    }
+
+    private fun calculateDistance(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6371 // Earth radius in km
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+                cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+                sin(dLon / 2) * sin(dLon / 2)
+        val c = 2 * atan2(sqrt(a), sqrt(1 - a))
+        return r * c
     }
 
     /** Re-reads facilities + their relationships from the local DB off the main thread. */

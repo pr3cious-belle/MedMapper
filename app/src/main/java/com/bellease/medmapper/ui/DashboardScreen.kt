@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,23 +22,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.bellease.medmapper.FacilitySummary
 import com.bellease.medmapper.MainViewModel
-import java.util.Locale
-
-import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
 import com.bellease.medmapper.R
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.Marker
+import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.rememberCameraPositionState
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(viewModel: MainViewModel) {
     val user by viewModel.user.collectAsState()
     val facilities by viewModel.facilities.collectAsState()
+    val nearbyFacilities by viewModel.nearbyFacilities.collectAsState()
     val loading by viewModel.facilitiesLoading.collectAsState()
     var showProfileDialog by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -80,7 +86,7 @@ fun DashboardScreen(viewModel: MainViewModel) {
                         text = "MedMapper",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF1D1F77) // Original Navy Blue
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
                 
@@ -113,9 +119,9 @@ fun DashboardScreen(viewModel: MainViewModel) {
                 .padding(horizontal = 16.dp),
         ) {
             when (selectedTab) {
-                0 -> HomeContent(loading, facilities, viewModel::toggleFavorite)
+                0 -> HomeContent(loading, facilities, nearbyFacilities, viewModel::toggleFavorite)
                 1 -> SearchContent(searchQuery, onQueryChange = { searchQuery = it }, loading, facilities, viewModel::toggleFavorite)
-                2 -> MapContent()
+                2 -> MapContent(facilities)
                 3 -> FavoritesContent(loading, facilities, viewModel::toggleFavorite)
             }
         }
@@ -245,19 +251,26 @@ private fun SearchContent(
 }
 
 @Composable
-private fun MapContent() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(64.dp), tint = Color(0xFF1976D2))
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("GPS Location Services", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Text(
-                "Initializing map view...",
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+private fun MapContent(facilities: List<FacilitySummary>) {
+    val manila = LatLng(14.5995, 120.9842)
+    val cameraPositionState = rememberCameraPositionState {
+        position = CameraPosition.fromLatLngZoom(manila, 12f)
+    }
+
+    GoogleMap(
+        modifier = Modifier.fillMaxSize(),
+        cameraPositionState = cameraPositionState
+    ) {
+        facilities.forEach { summary ->
+            val lat = summary.facility.latitude
+            val lng = summary.facility.longitude
+            if (lat != null && lng != null) {
+                Marker(
+                    state = MarkerState(position = LatLng(lat, lng)),
+                    title = summary.facility.name,
+                    snippet = summary.facility.type
+                )
+            }
         }
     }
 }
@@ -304,6 +317,7 @@ private fun FavoritesContent(
 private fun HomeContent(
     loading: Boolean,
     facilities: List<FacilitySummary>,
+    nearbyFacilities: List<FacilitySummary>,
     onToggleFavorite: (String) -> Unit,
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -323,8 +337,33 @@ private fun HomeContent(
                 SkeletonCard()
                 Spacer(modifier = Modifier.height(16.dp))
             }
+        } else if (nearbyFacilities.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillParentMaxHeight(0.7f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = null,
+                            modifier = Modifier.size(64.dp),
+                            tint = Color.LightGray
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "No Facilities Nearby",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+            }
         } else {
-            items(facilities, key = { it.facility.id }) { summary ->
+            items(nearbyFacilities, key = { it.facility.id }) { summary ->
                 FacilityCard(summary, onToggleFavorite)
                 Spacer(modifier = Modifier.height(16.dp))
             }
