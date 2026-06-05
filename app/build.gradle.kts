@@ -17,6 +17,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("android/app/release-key.p12")
+            storePassword = "MedMap123"
+            keyPassword = "MedMap123"
+            keyAlias = "release"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

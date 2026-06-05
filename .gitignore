@@ -1,15 +1,24 @@
-*.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+# Build outputs
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Android App Signing Keys (Sensitive)
+*.jks
+*.keystore
+*.p12
+android/app/release-key.p12
+
+# Local configuration
 local.properties
+
+# IDE settings
+.idea/
+*.iml
+.DS_Store
+
+# Log files
+*.log
