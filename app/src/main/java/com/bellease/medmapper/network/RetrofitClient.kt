@@ -12,8 +12,8 @@ object RetrofitClient {
     // Flask server, so it's immune to DHCP IP changes, Wi-Fi client isolation,
     // and the Windows firewall.
     //
-    // UPDATED: Current PC IP is 192.168.1.13
-    var baseUrl = "http://192.168.1.13:5000/"
+    // UPDATED: Current PC IP is 192.168.100.46
+    var baseUrl = "http://192.168.100.46:5000/"
 
     val instance: ApiService by lazy {
         Retrofit.Builder()
