@@ -64,6 +64,7 @@ dependencies {
     implementation(libs.retrofit.converter.gson)
     implementation(libs.google.maps.compose)
     implementation(libs.play.services.maps)
+    implementation(libs.play.services.location)
 
     debugImplementation(libs.androidx.ui.tooling)
 

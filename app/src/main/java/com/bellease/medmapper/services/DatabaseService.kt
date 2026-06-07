@@ -262,6 +262,21 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
         }
     }
 
+    /**
+     * Clears all medical-related data from the local database.
+     * Used to refresh the cache or remove mock data.
+     */
+    fun clearMedicalData() {
+        val db = writableDatabase
+        db.transaction {
+            delete("HealthFacility", null, null)
+            delete("Doctor", null, null)
+            delete("Service", null, null)
+            delete("Review", null, null)
+            delete("FacilityImage", null, null)
+        }
+    }
+
     // =========================================================================
     // EXTERNAL DATA SYNCHRONIZATION
     // =========================================================================
@@ -493,12 +508,10 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
     fun saveUser(model: User) = insertLocal("User", model.toMap())
     fun getUsers(): List<User> = getActiveRecords("User").map { User.fromMap(it) }
     fun getUserByEmail(email: String): User? {
-        val db = readableDatabase
-        val cursor = db.rawQuery("SELECT * FROM User WHERE email = ? LIMIT 1", arrayOf(email))
-        var user: User? = null
-        if (cursor.moveToFirst()) {
-            user = User.fromMap(cursorToMap(cursor))
-        }
+        val cursor = readableDatabase.rawQuery(
+            "SELECT * FROM User WHERE email = ? AND $COL_IS_DELETED = 0 LIMIT 1", arrayOf(email)
+        )
+        val user = if (cursor.moveToFirst()) User.fromMap(cursorToMap(cursor)) else null
         cursor.close()
         return user
     }
@@ -507,13 +520,10 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
 
     // --- AppSettings ---
     fun getSettings(): AppSettings {
-        val db = readableDatabase
-        val cursor = db.rawQuery("SELECT * FROM AppSettings WHERE id = 1", null)
-        val settings = if (cursor.moveToFirst()) {
-            AppSettings.fromMap(cursorToMap(cursor))
-        } else {
-            AppSettings()
-        }
+        val cursor = readableDatabase.rawQuery(
+            "SELECT * FROM AppSettings WHERE id = 1 AND $COL_IS_DELETED = 0", null
+        )
+        val settings = if (cursor.moveToFirst()) AppSettings.fromMap(cursorToMap(cursor)) else AppSettings()
         cursor.close()
         return settings
     }
@@ -543,15 +553,13 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
     }
 
     fun getActiveSession(): Map<String, String>? {
-        val db = readableDatabase
-        val cursor = db.rawQuery("SELECT user_email, access_token FROM Session WHERE id = 1 AND is_active = 1", null)
-        var session: Map<String, String>? = null
-        if (cursor.moveToFirst()) {
-            session = mapOf(
-                "email" to cursor.getString(0),
-                "token" to cursor.getString(1)
-            )
-        }
+        val cursor = readableDatabase.rawQuery(
+            "SELECT user_email, access_token FROM Session WHERE id = 1 AND is_active = 1 AND $COL_IS_DELETED = 0",
+            null
+        )
+        val session = if (cursor.moveToFirst()) {
+            mapOf("email" to cursor.getString(0), "token" to cursor.getString(1))
+        } else null
         cursor.close()
         return session
     }

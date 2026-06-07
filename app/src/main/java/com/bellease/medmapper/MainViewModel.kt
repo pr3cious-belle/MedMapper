@@ -1,18 +1,17 @@
 package com.bellease.medmapper
 
+import android.annotation.SuppressLint
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.bellease.medmapper.models.Doctor
-import com.bellease.medmapper.models.Favorite
-import com.bellease.medmapper.models.HealthFacility
-import com.bellease.medmapper.models.Review
-import com.bellease.medmapper.models.Service
-import com.bellease.medmapper.models.User
+import com.bellease.medmapper.models.*
 import com.bellease.medmapper.network.RetrofitClient
 import com.bellease.medmapper.network.SignInRequest
 import com.bellease.medmapper.network.SignUpRequest
 import com.bellease.medmapper.services.DatabaseService
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,8 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.*
 
 /**
- * A health facility enriched with the related records inferred from the data-model
- * relationships (services, doctors, reviews, favorites). Drives the dashboard cards.
+ * A health facility enriched with the related records and real-time distance.
  */
 data class FacilitySummary(
     val facility: HealthFacility,
@@ -33,11 +31,17 @@ data class FacilitySummary(
     val serviceNames: List<String>,
     val topServices: List<String>,
     val isFavorite: Boolean,
+    val distanceKm: Double? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        const val NEARBY_RADIUS_KM = 50.0
+    }
+
     private val db = DatabaseService(application)
     private val api = RetrofitClient.instance
+    private val fusedLocationClient = LocationServices.getFusedLocationProviderClient(application)
 
     private val _user = MutableStateFlow<User?>(null)
     val user = _user.asStateFlow()
@@ -51,35 +55,192 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _nearbyFacilities = MutableStateFlow<List<FacilitySummary>>(emptyList())
     val nearbyFacilities = _nearbyFacilities.asStateFlow()
 
-    // Default user location (e.g., Manila) until real GPS is connected
-    private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(Pair(14.5995, 120.9842))
+    // Current user location
+    private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
     val userLocation = _userLocation.asStateFlow()
 
-    private val _facilitiesLoading = MutableStateFlow(true)
+    private val _facilitiesLoading = MutableStateFlow(value = true)
     val facilitiesLoading = _facilitiesLoading.asStateFlow()
-
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading = _isLoading.asStateFlow()
 
     private val _authError = MutableStateFlow<String?>(null)
     val authError = _authError.asStateFlow()
 
+    private val _isLoading = MutableStateFlow(value = false)
+    val isLoading = _isLoading.asStateFlow()
+
     init {
         checkSession()
+        fetchRealLocation()
         loadFacilities()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun fetchRealLocation() {
+        viewModelScope.launch {
+            _facilitiesLoading.value = true
+            try {
+                fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                    .addOnSuccessListener { location ->
+                        if (location != null) {
+                            _userLocation.value = Pair(location.latitude, location.longitude)
+                            fetchNearbyFromApi(location.latitude, location.longitude)
+                        } else {
+                            // If location is null, use fallback
+                            useFallbackLocation()
+                        }
+                    }
+                    .addOnFailureListener {
+                        useFallbackLocation()
+                    }
+            } catch (_: Exception) {
+                useFallbackLocation()
+            }
+        }
+    }
+
+    private fun useFallbackLocation() {
+        if (_userLocation.value == null) {
+            val fallbackLat = 14.5995
+            val fallbackLng = 120.9842
+            _userLocation.value = Pair(fallbackLat, fallbackLng)
+            fetchNearbyFromApi(fallbackLat, fallbackLng)
+        }
+    }
+
+    private fun fetchNearbyFromApi(lat: Double, lng: Double) {
+        viewModelScope.launch {
+            _facilitiesLoading.value = true
+            val radiusMeters = (NEARBY_RADIUS_KM * 1000).toInt()
+            val url = "${RetrofitClient.baseUrl}nearby?lat=$lat&lng=$lng&radius=$radiusMeters"
+            Log.d("MedMapper", ">>> fetchNearbyFromApi START: lat=$lat, lng=$lng, radius=$radiusMeters")
+            Log.d("MedMapper", ">>> Full URL: $url")
+            
+            try {
+                val response = api.getNearby(lat, lng, radiusMeters)
+                
+                Log.d("MedMapper", "<<< Response Code: ${response.code()}, Message: ${response.message()}")
+                Log.d("MedMapper", "<<< Headers: ${response.headers()}")
+                
+                if (response.isSuccessful) {
+                    val body = response.body()
+                    Log.d("MedMapper", "<<< Response Body success=${body?.success}, facilities count=${body?.facilities?.size ?: "null"}")
+                    
+                    if (body?.success == 1) {
+                        val rawList = body.facilities ?: emptyList()
+                        Log.d("MedMapper", "<<< Facilities in response: ${rawList.size}")
+                        
+                        _nearbyFacilities.value = emptyList()
+                        _facilities.value = emptyList()
+                        
+                        if (rawList.isEmpty()) {
+                            Log.d("MedMapper", "<<< API returned 0 facilities")
+                            _facilitiesLoading.value = false
+                        }
+                        
+                        rawList.forEachIndexed { index, map ->
+                            Log.d("MedMapper", "<<< Raw facility [$index] keys: ${map.keys}")
+                            val facility = HealthFacility.fromMap(map)
+                            Log.d("MedMapper", "<<< Parsed facility [$index]: ${facility.name} at ${facility.latitude},${facility.longitude}")
+                            
+                            withContext(Dispatchers.IO) {
+                                db.saveHealthFacility(facility)
+                            }
+
+                            val distanceVal = map["distance_m"]?.toString()?.toDoubleOrNull()
+                            val summary = FacilitySummary(
+                                facility = facility,
+                                serviceCount = 0,
+                                doctorCount = 0,
+                                reviewCount = 0,
+                                avgRating = 0.0,
+                                serviceNames = emptyList(),
+                                topServices = emptyList(),
+                                isFavorite = db.isFavorite(facility.id, ownerId()),
+                                distanceKm = distanceVal?.let { it / 1000.0 } ?: 0.0,
+                            )
+                            
+                            _nearbyFacilities.value = _nearbyFacilities.value + summary
+                            _facilities.value = _facilities.value + summary
+                            
+                            if (index == 0) {
+                                _facilitiesLoading.value = false
+                            }
+                        }
+                        
+                        Log.d("MedMapper", "<<< Final _nearbyFacilities size: ${_nearbyFacilities.value.size}, _facilities size: ${_facilities.value.size}")
+                        
+                        updateSummariesFromDb()
+                        _facilitiesLoading.value = false
+                    } else {
+                        Log.e("MedMapper", "<<< API reported failure: success=${body?.success}")
+                        _facilitiesLoading.value = false
+                        applyNearbyFilter()
+                    }
+                } else {
+                    val errorStr = response.errorBody()?.string()
+                    Log.e("MedMapper", "<<< API Error: code=${response.code()}, body=$errorStr")
+                    _facilitiesLoading.value = false
+                    applyNearbyFilter()
+                }
+            } catch (e: Exception) {
+                Log.e("MedMapper", "<<< Network Exception: ${e::class.simpleName}: ${e.message}", e)
+                _facilitiesLoading.value = false
+                applyNearbyFilter()
+            }
+        }
+    }
+
+    /**
+     * Updates the existing facilities with extra data from DB (services, doctors, etc.)
+     * without clearing the list or re-filtering aggressively.
+     */
+    private suspend fun updateSummariesFromDb() {
+        val currentAll = _facilities.value
+        if (currentAll.isEmpty()) {
+            refreshSummaries()
+            return
+        }
+
+        val updated = withContext(Dispatchers.IO) {
+            val owner = ownerId()
+            currentAll.map { summary ->
+                val fId = summary.facility.id
+                summary.copy(
+                    serviceCount = db.countServicesForFacility(fId),
+                    doctorCount = db.countDoctorsForFacility(fId),
+                    reviewCount = db.getReviewsForFacility(fId).size,
+                    avgRating = db.averageRatingForFacility(fId),
+                    isFavorite = db.isFavorite(fId, owner)
+                )
+            }
+        }
+        _facilities.value = updated
+        applyNearbyFilter()
     }
 
     private fun ownerId(): String = _user.value?.id ?: "system"
 
-    private fun loadFacilities() {
+    fun loadFacilities() {
         viewModelScope.launch {
-            _facilitiesLoading.value = true
-            val summaries = withContext(Dispatchers.IO) {
-                // Mock data seeding removed for release.
-                buildSummaries()
+            // Only show initial loading if we don't have data yet
+            if (_facilities.value.isEmpty()) {
+                _facilitiesLoading.value = true
+                kotlinx.coroutines.delay(5000)
             }
-            _facilities.value = summaries
-            applyNearbyFilter()
+
+            val summaries = withContext(Dispatchers.IO) { buildSummaries() }
+            
+            // Only load from DB if the API hasn't already populated fresh data.
+            // Previously this always overwrote when summaries.isNotEmpty(), which
+            // clobbered the live API results with stale DB rows.
+            if (_facilities.value.isEmpty()) {
+                Log.d("MedMapper", "loadFacilities: _facilities empty, loading ${summaries.size} from DB")
+                _facilities.value = summaries
+                applyNearbyFilter()
+            } else {
+                Log.d("MedMapper", "loadFacilities: _facilities already has ${_facilities.value.size} items from API, skipping DB overwrite")
+            }
+            
             _facilitiesLoading.value = false
         }
     }
@@ -87,41 +248,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyNearbyFilter() {
         val location = _userLocation.value
         val all = _facilities.value
+        Log.d("MedMapper", "applyNearbyFilter: current location=$location, total facilities=${all.size}")
+
         if (location == null) {
-            _nearbyFacilities.value = all
-        } else {
-            // Filter: within 50km
-            _nearbyFacilities.value = all.filter {
-                val dist = calculateDistance(
-                    location.first, location.second,
-                    it.facility.latitude ?: 0.0, it.facility.longitude ?: 0.0
-                )
-                dist <= 50.0
-            }
+            // No location yet — show nothing nearby
+            _nearbyFacilities.value = emptyList()
+            return
         }
+
+        // Calculate distance for each facility and keep only those within radius
+        _nearbyFacilities.value = all.mapNotNull { summary ->
+            if (summary.facility.latitude == null || summary.facility.longitude == null) return@mapNotNull null
+            val dist = calculateDistance(location.first, location.second, summary.facility.latitude!!, summary.facility.longitude!!)
+            if (dist <= NEARBY_RADIUS_KM) summary.copy(distanceKm = dist) else null
+        }.sortedBy { it.distanceKm ?: Double.MAX_VALUE }
     }
 
     private fun calculateDistance(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6371 // Earth radius in km
+        val r = 6371 // km
         val dLat = Math.toRadians(lat2 - lat1)
         val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2) * sin(dLat / 2) +
-                cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
-                sin(dLon / 2) * sin(dLon / 2)
-        val c = 2 * atan2(sqrt(a), sqrt(1 - a))
-        return r * c
+        val a = (sin(dLat / 2) * sin(dLat / 2)) +
+                (cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+                sin(dLon / 2) * sin(dLon / 2))
+        return r * (2 * atan2(sqrt(a), sqrt(1 - a)))
     }
 
-    /** Re-reads facilities + their relationships from the local DB off the main thread. */
     private suspend fun refreshSummaries() {
         val summaries = withContext(Dispatchers.IO) { buildSummaries() }
         _facilities.value = summaries
+        applyNearbyFilter()
     }
 
     private fun buildSummaries(): List<FacilitySummary> {
         val owner = ownerId()
+        val location = _userLocation.value
+        
         return db.getHealthFacilities().map { facility ->
             val serviceNames = db.getServicesForFacility(facility.id).map { it.name }
+            
+            val dist = if (location != null && facility.latitude != null && facility.longitude != null) {
+                calculateDistance(location.first, location.second, facility.latitude!!, facility.longitude!!)
+            } else null
+            
             FacilitySummary(
                 facility = facility,
                 serviceCount = serviceNames.size,
@@ -131,6 +300,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 serviceNames = serviceNames,
                 topServices = serviceNames.take(3),
                 isFavorite = db.isFavorite(facility.id, owner),
+                distanceKm = dist
             )
         }
     }
@@ -165,7 +335,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (userRecord != null) {
                     _user.value = userRecord
                 } else {
-                    // Session points at a user that is no longer cached; drop it.
                     withContext(Dispatchers.IO) { db.clearSession() }
                 }
             }
@@ -179,9 +348,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val response = api.signIn(SignInRequest(email, pword))
                 val body = response.body()
-                if (response.isSuccessful && body?.success == 1) {
+                if ((response.isSuccessful) && (body?.success == 1)) {
                     val newUser = User(
-                        id = email, // API does not return an id; email is the stable key.
+                        id = email,
                         email = email,
                         fullName = body.fullName ?: "User",
                         role = body.userLevel?.toString() ?: "0",
@@ -193,16 +362,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         db.createSession(email, body.accessToken ?: "")
                     }
                     _user.value = newUser
-                    refreshSummaries() // favorites are per-user; re-evaluate for the new owner
+                    refreshSummaries()
                     onSuccess()
                 } else {
                     _authError.value = body?.message?.takeIf { it.isNotBlank() } ?: "Sign in failed."
-                    // Fallback for testing if account exists locally
                     handleLocalSignInFallback(email, onSuccess)
                 }
             } catch (e: Exception) {
                 _authError.value = "Network error: ${e.localizedMessage}"
-                // Fallback for testing so user isn't blocked by IP changes
                 handleLocalSignInFallback(email, onSuccess)
             } finally {
                 _isLoading.value = false
@@ -225,36 +392,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isLoading.value = true
             _authError.value = null
             try {
-                // Attempt network sign up
                 val response = api.signUp(SignUpRequest(fullName, email, pword))
                 val body = response.body()
                 
-                if (response.isSuccessful && body?.success == 1) {
-                    // Success! Now auto-login locally
+                if ((response.isSuccessful) && (body?.success == 1)) {
+                    // Auto-sign-in after successful registration
+                    val signInResp = api.signIn(SignInRequest(email, pword))
+                    val signInBody = signInResp.body()
+                    val token = if (signInResp.isSuccessful) signInBody?.accessToken ?: "" else ""
                     val newUser = User(
                         id = email,
                         email = email,
                         fullName = fullName,
-                        role = "0",
+                        role = signInBody?.userLevel?.toString() ?: "0",
                         lastLoginAt = System.currentTimeMillis().toString(),
                         createdAt = System.currentTimeMillis().toString(),
                     )
                     withContext(Dispatchers.IO) {
                         db.saveUser(newUser)
-                        db.createSession(email, "local_session_token")
+                        db.createSession(email, token)
                     }
                     _user.value = newUser
                     refreshSummaries()
                     onSuccess()
                 } else {
-                    val msg = body?.message ?: "Sign up failed."
-                    _authError.value = msg
-                    // Optional: Fallback to local-only sign up for testing if server is down
+                    _authError.value = body?.message ?: "Sign up failed."
                     handleLocalSignUpFallback(fullName, email, onSuccess)
                 }
             } catch (e: Exception) {
                 _authError.value = "Network error: ${e.localizedMessage}"
-                // Fallback to local-only sign up so the user can continue testing
                 handleLocalSignUpFallback(fullName, email, onSuccess)
             } finally {
                 _isLoading.value = false
@@ -263,7 +429,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun handleLocalSignUpFallback(fullName: String, email: String, onSuccess: () -> Unit) {
-        // This allows the user to "Sign Up" and use the app even if their backend is offline
         val newUser = User(
             id = email,
             email = email,
@@ -303,47 +468,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val newSettings = _settings.value.copy(keepScreenOn = enabled)
         viewModelScope.launch { withContext(Dispatchers.IO) { db.saveSettings(newSettings) } }
         _settings.value = newSettings
-    }
-
-    /** Seeds illustrative facilities and their related services/doctors/reviews on first launch. */
-    private fun seedMockData() {
-        val createdAt = "2024-01-01"
-        val facilities = listOf(
-            HealthFacility("1", "system", "City General Hospital", "Public Hospital", "123 Healthcare Ave", 14.5995, 120.9842, "555-0101", "info@citygen.com", "Leading public healthcare provider.", "Open 24/7", true, createdAt),
-            HealthFacility("2", "system", "St. Luke's Medical Center", "Private Hospital", "32nd St, BGC", 14.5547, 121.0483, "555-0202", "contact@stlukes.com.ph", "World-class private medical facility.", "Open 24/7", true, createdAt),
-            HealthFacility("3", "system", "MediCare Clinic", "Clinic", "Mall of Asia Complex", 14.5350, 120.9820, "555-0303", "hello@medicare.ph", "Quick and affordable outpatient services.", "8AM - 8PM", false, createdAt),
-        )
-        facilities.forEach { db.saveHealthFacility(it) }
-
-        val services = listOf(
-            Service("s1", "1", "system", "Emergency Care", "24/7 emergency room", 0.0, 0.0, true, false, createdAt),
-            Service("s2", "1", "system", "General Surgery", null, 15000.0, 80000.0, true, false, createdAt),
-            Service("s3", "1", "system", "Pediatrics", null, 500.0, 1500.0, true, false, createdAt),
-            Service("s4", "2", "system", "Cardiology", null, 1000.0, 5000.0, true, false, createdAt),
-            Service("s5", "2", "system", "Oncology", null, 2000.0, 20000.0, true, false, createdAt),
-            Service("s6", "2", "system", "MRI Imaging", null, 6000.0, 12000.0, true, false, createdAt),
-            Service("s7", "3", "system", "Consultation", "Walk-in consult", 300.0, 700.0, true, false, createdAt),
-            Service("s8", "3", "system", "Vaccination", null, 200.0, 2500.0, true, false, createdAt),
-        )
-        services.forEach { db.saveService(it) }
-
-        val doctors = listOf(
-            Doctor("d1", "1", "system", "Dr. Ana Reyes", "Cardiology", "LIC-1001", "Mon-Fri 9AM-5PM", true, createdAt),
-            Doctor("d2", "1", "system", "Dr. Mark Santos", "Pediatrics", "LIC-1002", "Mon-Sat 8AM-4PM", true, createdAt),
-            Doctor("d3", "2", "system", "Dr. Liza Tan", "Oncology", "LIC-2001", "Tue-Sat 10AM-6PM", true, createdAt),
-            Doctor("d4", "3", "system", "Dr. Paolo Cruz", "General Medicine", "LIC-3001", "Daily 8AM-8PM", true, createdAt),
-        )
-        doctors.forEach { db.saveDoctor(it) }
-
-        val reviews = listOf(
-            Review("r1", "1", "system", 5, "Fast and caring staff.", false, createdAt),
-            Review("r2", "1", "system", 4, "Clean facilities.", false, createdAt),
-            Review("r3", "2", "system", 5, "Excellent specialists.", false, createdAt),
-            Review("r4", "2", "system", 5, "Worth it.", false, createdAt),
-            Review("r5", "2", "system", 4, "A bit pricey.", false, createdAt),
-            Review("r6", "3", "system", 4, "Convenient location.", false, createdAt),
-            Review("r7", "3", "system", 3, "Long wait time.", false, createdAt),
-        )
-        reviews.forEach { db.saveReview(it) }
     }
 }
