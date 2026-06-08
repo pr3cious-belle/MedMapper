@@ -345,9 +345,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isLoading.value = true
             _authError.value = null
+            Log.d("MedMapper", ">>> signIn START: email=$email")
             try {
                 val response = api.signIn(SignInRequest(email, pword))
                 val body = response.body()
+                Log.d("MedMapper", "<<< signIn Response: code=${response.code()}, success=${body?.success}")
+                
                 if ((response.isSuccessful) && (body?.success == 1)) {
                     val newUser = User(
                         id = email,
@@ -366,10 +369,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess()
                 } else {
                     _authError.value = body?.message?.takeIf { it.isNotBlank() } ?: "Sign in failed."
+                    Log.w("MedMapper", "<<< signIn Failed: ${_authError.value}. Falling back to local.")
                     handleLocalSignInFallback(email, onSuccess)
                 }
             } catch (e: Exception) {
                 _authError.value = "Network error: ${e.localizedMessage}"
+                Log.e("MedMapper", "<<< signIn Exception: ${e.message}. Falling back to local.", e)
                 handleLocalSignInFallback(email, onSuccess)
             } finally {
                 _isLoading.value = false
@@ -380,10 +385,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun handleLocalSignInFallback(email: String, onSuccess: () -> Unit) {
         val userRecord = withContext(Dispatchers.IO) { db.getUserByEmail(email) }
         if (userRecord != null) {
+            Log.d("MedMapper", "handleLocalSignInFallback: Found local user, creating offline session.")
             withContext(Dispatchers.IO) { db.createSession(email, "offline_token") }
             _user.value = userRecord
             refreshSummaries()
             onSuccess()
+        } else {
+            Log.w("MedMapper", "handleLocalSignInFallback: No local user found for $email")
         }
     }
 
@@ -391,15 +399,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isLoading.value = true
             _authError.value = null
+            Log.d("MedMapper", ">>> signUp START: email=$email, fullName=$fullName")
             try {
                 val response = api.signUp(SignUpRequest(fullName, email, pword))
                 val body = response.body()
+                Log.d("MedMapper", "<<< signUp Response: code=${response.code()}, success=${body?.success}")
                 
                 if ((response.isSuccessful) && (body?.success == 1)) {
                     // Auto-sign-in after successful registration
+                    Log.d("MedMapper", "<<< signUp Success, attempting auto-sign-in...")
                     val signInResp = api.signIn(SignInRequest(email, pword))
                     val signInBody = signInResp.body()
                     val token = if (signInResp.isSuccessful) signInBody?.accessToken ?: "" else ""
+                    val signInOk = signInResp.isSuccessful && !token.isNullOrBlank()
+
+                    if (!signInOk) {
+                        _authError.value = signInBody?.message ?: "Sign up succeeded but auto sign-in failed."
+                        handleLocalSignUpFallback(fullName, email, onSuccess)
+                        return@launch
+                    }
+
                     val newUser = User(
                         id = email,
                         email = email,
@@ -417,10 +436,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess()
                 } else {
                     _authError.value = body?.message ?: "Sign up failed."
+                    Log.w("MedMapper", "<<< signUp Failed: ${_authError.value}. Falling back to local.")
                     handleLocalSignUpFallback(fullName, email, onSuccess)
                 }
             } catch (e: Exception) {
                 _authError.value = "Network error: ${e.localizedMessage}"
+                Log.e("MedMapper", "<<< signUp Exception: ${e.message}. Falling back to local.", e)
                 handleLocalSignUpFallback(fullName, email, onSuccess)
             } finally {
                 _isLoading.value = false
@@ -429,6 +450,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun handleLocalSignUpFallback(fullName: String, email: String, onSuccess: () -> Unit) {
+        Log.d("MedMapper", "handleLocalSignUpFallback: Creating local user and offline session.")
         val newUser = User(
             id = email,
             email = email,
