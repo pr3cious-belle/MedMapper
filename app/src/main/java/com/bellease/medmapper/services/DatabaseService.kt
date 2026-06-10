@@ -29,7 +29,7 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
 
     companion object {
         const val DATABASE_NAME = "MidnightAtlasDB.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2 // Incremented for schema changes
 
         const val SYNC_STATE_PENDING = 0
         const val SYNC_STATE_SYNCED = 1
@@ -39,6 +39,7 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
         const val COL_IS_DELETED = "_is_deleted"
 
         // Schema mappings: Additive evolution friendly
+        // Harmonized with Supabase/Backend structures
         val SCHEMA = mapOf(
             "Doctor" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "health_facility_id" to "TEXT", "owner_id" to "TEXT",
@@ -51,7 +52,7 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
             ),
             "Favorite" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "health_facility_id" to "TEXT", "owner_id" to "TEXT",
-                "is_synchronized" to "TEXT", "created_at" to "TEXT",
+                "created_at" to "TEXT",
             ),
             "HealthFacility" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "owner_id" to "TEXT", "name" to "TEXT", "type" to "TEXT",
@@ -61,18 +62,17 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
             ),
             "Review" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "health_facility_id" to "TEXT", "owner_id" to "TEXT",
-                "rating" to "INTEGER", "comment" to "TEXT", "is_synchronized" to "TEXT", "created_at" to "TEXT",
+                "rating" to "INTEGER", "comment" to "TEXT", "created_at" to "TEXT",
             ),
             "SearchHistory" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "owner_id" to "TEXT", "query" to "TEXT",
                 "service_keyword" to "TEXT", "latitude" to "REAL", "longitude" to "REAL",
-                "is_synchronized" to "TEXT", "created_at" to "TEXT",
+                "created_at" to "TEXT",
             ),
             "Service" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "health_facility_id" to "TEXT", "owner_id" to "TEXT",
                 "name" to "TEXT", "description" to "TEXT", "price_min" to "REAL", 
-                "price_max" to "REAL", "is_available" to "TEXT", "is_synchronized" to "TEXT", 
-                "created_at" to "TEXT",
+                "price_max" to "REAL", "is_available" to "TEXT", "created_at" to "TEXT",
             ),
             "SyncLog" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "owner_id" to "TEXT", "device_id" to "TEXT",
@@ -80,7 +80,8 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
             ),
             "User" to mapOf(
                 "id" to "TEXT PRIMARY KEY", "email" to "TEXT", "full_name" to "TEXT",
-                "phone_number" to "TEXT", "role" to "TEXT", "last_login_at" to "TEXT", "created_at" to "TEXT",
+                "phone_number" to "TEXT", "role" to "TEXT", "user_level" to "INTEGER",
+                "last_login_at" to "TEXT", "created_at" to "TEXT",
             ),
             "AppSettings" to mapOf(
                 "id" to "INTEGER PRIMARY KEY", "use_large_text" to "INTEGER DEFAULT 0",
@@ -155,16 +156,17 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
 
     private fun mapToContentValues(tableName: String, map: Map<String, Any?>): ContentValues {
         val cv = ContentValues()
-        val schemaCols = SCHEMA[tableName]?.keys ?: emptySet()
-        val allowedCols = schemaCols + setOf(COL_SYNC_STATE, COL_IS_DELETED)
+        val schemaCols = SCHEMA[tableName] ?: emptyMap()
+        val allowedCols = schemaCols.keys + setOf(COL_SYNC_STATE, COL_IS_DELETED)
         
         map.forEach { (key, value) ->
             if (allowedCols.contains(key)) {
-                if (value != null) {
-                    // Storing everything safely as string mappings. Models handle type conversion
-                    cv.put(key, value.toString())
-                } else {
-                    cv.putNull(key)
+                val colType = schemaCols[key] ?: "TEXT"
+                when {
+                    value == null -> cv.putNull(key)
+                    colType.contains("INTEGER") -> cv.put(key, value.toString().toDoubleOrNull()?.toInt() ?: 0)
+                    colType.contains("REAL") -> cv.put(key, value.toString().toDoubleOrNull() ?: 0.0)
+                    else -> cv.put(key, value.toString())
                 }
             }
         }
@@ -341,8 +343,9 @@ class DatabaseService(context: Context) : SQLiteOpenHelper(context, DATABASE_NAM
                     
                     // TODO_MAPPING_REQUIRED: Verify primary identifier field mapping from external data
                     val id = externalMap["id"]?.toString() 
-                        ?: externalMap["_id"]?.toString()
+                        ?: externalMap["_id"]?.toString() 
                         ?: externalMap["uuid"]?.toString()
+                        ?: externalMap["email"]?.toString() // Fallback for User
                         
                     if (id.isNullOrEmpty()) {
                         errors++
