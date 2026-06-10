@@ -1,6 +1,5 @@
 package com.bellease.medmapper.network
 
-import android.os.Build
 import android.util.Log
 import com.google.gson.GsonBuilder
 import okhttp3.Interceptor
@@ -9,27 +8,11 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 
 object RetrofitClient {
-    /**
-     * Robust detection of Android Emulators.
-     * 10.0.2.2 is the special IP that allows an emulator to connect to the host PC's localhost.
-     */
-    private val isEmulator = Build.FINGERPRINT.startsWith("generic")
-            || Build.FINGERPRINT.startsWith("unknown")
-            || Build.MODEL.contains("google_sdk")
-            || Build.MODEL.contains("Emulator")
-            || Build.MODEL.contains("Android SDK built for x86")
-            || Build.MANUFACTURER.contains("Genymotion")
-            || (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic"))
-            || "google_sdk" == Build.PRODUCT
-            || Build.PRODUCT.contains("sdk_google")
-            || Build.PRODUCT.contains("vbox86p")
-            || Build.HARDWARE.contains("goldfish")
-            || Build.HARDWARE.contains("ranchu")
-
     // Backend API address
-    // Use 10.0.2.2 for emulator, or your PC's local IP for physical devices.
-    val baseUrl = (if (isEmulator) "http://10.0.2.2:5000/" else "http://192.168.100.46:5000/").also {
-        Log.d("MedMapper", "RetrofitClient: isEmulator=$isEmulator, baseUrl=$it")
+    // Pointing to your live Vercel production server
+    // IMPORTANT: Ensure this matches your Vercel project's actual deployment URL
+    val baseUrl = "https://midnightatlas-api.vercel.app/".also {
+        Log.d("MedMapper", "RetrofitClient: Using Production URL=$it")
     }
 
     private val loggingInterceptor = Interceptor { chain ->

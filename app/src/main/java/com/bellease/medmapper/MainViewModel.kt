@@ -368,14 +368,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     refreshSummaries()
                     onSuccess()
                 } else {
-                    _authError.value = body?.message?.takeIf { it.isNotBlank() } ?: "Sign in failed."
-                    Log.w("MedMapper", "<<< signIn Failed: ${_authError.value}. Falling back to local.")
-                    handleLocalSignInFallback(email, onSuccess)
+                    val msg = body?.message?.takeIf { it.isNotBlank() } ?: "Sign in failed."
+                    _authError.value = msg
+                    Log.w("MedMapper", "<<< signIn Failed: $msg")
+                    
+                    // Only fallback to local if the error isn't a specific Auth error (like unconfirmed email)
+                    if (!msg.contains("email", ignoreCase = true) && !msg.contains("confirm", ignoreCase = true)) {
+                        handleLocalSignInFallback(email, onSuccess)
+                    }
                 }
             } catch (e: Exception) {
                 _authError.value = "Network error: ${e.localizedMessage}"
                 Log.e("MedMapper", "<<< signIn Exception: ${e.message}. Falling back to local.", e)
-                handleLocalSignInFallback(email, onSuccess)
+                //handleLocalSignInFallback(email, onSuccess)
             } finally {
                 _isLoading.value = false
             }
@@ -414,8 +419,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val signInOk = signInResp.isSuccessful && !token.isNullOrBlank()
 
                     if (!signInOk) {
-                        _authError.value = signInBody?.message ?: "Sign up succeeded but auto sign-in failed."
-                        handleLocalSignUpFallback(fullName, email, onSuccess)
+                        val msg = signInBody?.message ?: "Sign up succeeded but auto sign-in failed."
+                        
+                        // If it's an email confirmation error, show a friendly "Sent" message
+                        if (msg.contains("email", ignoreCase = true) || msg.contains("confirm", ignoreCase = true)) {
+                            _authError.value = "Email confirmation sent. Please check your inbox."
+                        } else {
+                            _authError.value = msg
+                            handleLocalSignUpFallback(fullName, email, onSuccess)
+                        }
                         return@launch
                     }
 
@@ -435,14 +447,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     refreshSummaries()
                     onSuccess()
                 } else {
-                    _authError.value = body?.message ?: "Sign up failed."
-                    Log.w("MedMapper", "<<< signUp Failed: ${_authError.value}. Falling back to local.")
-                    handleLocalSignUpFallback(fullName, email, onSuccess)
+                    val msg = body?.message ?: "Sign up failed."
+                    _authError.value = msg
+                    Log.w("MedMapper", "<<< signUp Failed: $msg")
+                    
+                    if (!msg.contains("email", ignoreCase = true)) {
+                        handleLocalSignUpFallback(fullName, email, onSuccess)
+                    }
                 }
             } catch (e: Exception) {
                 _authError.value = "Network error: ${e.localizedMessage}"
                 Log.e("MedMapper", "<<< signUp Exception: ${e.message}. Falling back to local.", e)
-                handleLocalSignUpFallback(fullName, email, onSuccess)
+                //handleLocalSignUpFallback(fullName, email, onSuccess)
             } finally {
                 _isLoading.value = false
             }
